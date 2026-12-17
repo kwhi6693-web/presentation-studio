@@ -371,6 +371,12 @@ def evaluate_trusted_pull_request(
     if path_blocker:
         return PolicyDecision("block", path_blocker, **common)
     check = _required_check_conclusion(pr.check_runs, required_check)
+    if check is not None and check != "success":
+        conclusions = set(check.split(","))
+        if conclusions <= {"success", *PENDING_CHECK_STATES} and conclusions - {"success"}:
+            # A duplicate required run (push + pull_request) is still finishing. Every
+            # finished run is green, so re-poll instead of applying manual-review.
+            return PolicyDecision("block", CHECKS_STILL_RUNNING, **common)
     if check != "success":
         return PolicyDecision(
             "block", f"required check {required_check} is not SUCCESS (actual: {check})", **common
