@@ -85,7 +85,7 @@ Read ${SKILL_DIR}/references/canvas-formats.md
    ```
    **Hard rule — Stage 1 is intermediate**: exit `0` means continue immediately (never end turn). Read `result.json` + `template_selection.json` once.
 2. **Template installation**: for `templates`, run [`apply-template-workspace.md`](./stages/apply-template-workspace.md) on every confirmed root, then load [`strategist-template.md`](../references/strategist-template.md); for `free_design`, skip.
-3. **Stage 2 capability batch** — If installation changed `images/`, refresh the image analysis before recommendations. Load the following together before constructing all three directions under [`strategist.md`](../references/strategist.md) §d.
+3. **Stage 2 capability batch** — If installation changed `images/`, refresh the image analysis before recommendations. Load the following together before constructing all three directions under [`strategist.md`](../references/strategist.md) §d (the last three are read-only execution-capability vocabularies per `strategist.md` §1 Authority chain).
    ```
    Read ${SKILL_DIR}/references/strategist-image.md
    Read ${SKILL_DIR}/references/modes/_index.md
@@ -94,6 +94,9 @@ Read ${SKILL_DIR}/references/canvas-formats.md
    Read ${SKILL_DIR}/templates/icons/README.md
    Read ${SKILL_DIR}/templates/charts/chart-vocabulary.md
    Read ${SKILL_DIR}/templates/tables/table-vocabulary.md
+   Read ${SKILL_DIR}/references/image-layout-patterns.md
+   Read ${SKILL_DIR}/references/preset-shape-vocabulary.md
+   Read ${SKILL_DIR}/references/executor-structure.md
    ```
 4. **Stage 2 wait & shutdown**: write `recommendations.stage2.json` (`stage: "stage2"`, `selection_sha256` from server receipt) without modifying Stage 1, wait, read final `result.json` **once** (`stage: final`, `status: confirmed`), then always shut down:
    ```bash
@@ -102,7 +105,7 @@ Read ${SKILL_DIR}/references/canvas-formats.md
    ```
    On UI→chat switch or launch failure, follow `confirm-surface.md` §1. Chat/delegated branches preserve the exact same Stage-1 → install → Stage-2 state without UI files.
 
-**Production outcomes** — Resolve Speaker Notes, Custom Animations, and Narration Audio from the latest explicit instruction, then final Stage-2 proactive values, then defaults `true / false / false`. Retain raw fields as evidence. Record effective outcomes and provenance only in `design_spec.md` §I, never in the lock.
+**Production outcomes** — Resolve Speaker Notes, Custom Animations, and Narration Audio from the latest explicit instruction, then final Stage-2 proactive values, then defaults `true / true / false`. Retain raw fields as evidence. Record effective outcomes and provenance only in `design_spec.md` §I, never in the lock.
 
 ⛔ **BLOCKING — narration dependency** — If narration is on and the user explicitly disabled notes, stop before writing either row. Ask one question in the user's language — disable narration too, or keep the notes required for narration? Wait for the answer. If narration is on and notes are off only by default or proactive choice, enable notes and record `Narration Audio dependency` as their provenance.
 
@@ -113,7 +116,7 @@ Read ${SKILL_DIR}/references/canvas-formats.md
 2. Audit field by field against retained confirmation (**Gate 1**).
 3. If `refine_spec: true`, run [`refine-spec`](stages/refine-spec.md) and wait for explicit chat approval before locking.
 4. Read `${SKILL_DIR}/templates/spec_lock_reference.md`, write `spec_lock.md` once from the approved Design Spec + context, verify lock fidelity (**Gate 2**), and run `python3 ${SKILL_DIR}/scripts/project_manager.py validate <project_path>`.
-5. After Gate 2, write final/literal narration for enabled notes or audio verbatim to `notes/total.md` once. Split only in Step 7.1.
+5. After Gate 2, write any [`video-design.md`](../references/video-design.md) §3 pre-SVG narration (supplied final/literal script verbatim, or Default self-authored recorded/self-running narration) to `notes/total.md` once before Step 5. Split only in Step 7.1.
 
 - **Confirmation 💡 notes** (in user's language): always offer opt-in Design Spec review (`refine_spec`, default OFF); add a split-mode handoff note (`resume-execute`) only when `split` is selected or the session is genuinely heavy.
 
@@ -142,7 +145,7 @@ Verify every §VIII row is terminal (no `Pending`, `Failed`, or `Needs-Selection
 
 🚧 **GATE**: Step 4 (and Step 5 if triggered) complete.
 
-Load the full 20-file Executor reference bundle ([`executor-base.md`](../references/executor-base.md)) + exact locked mode/style files (+ `executor-structured.md` only when `pptx_structure.mode: structured`, and any resolved Chart/Table catalog entry via `executor-visualization.md`) in **one batch** before P01 (never reopen indexes or read unselected siblings):
+Load the full 20-file Executor reference bundle ([`executor-base.md`](../references/executor-base.md)) + exact locked mode/style files (+ `executor-structured.md` only when `pptx_structure.mode: structured`, and any resolved Chart/Table catalog entry via `executor-visualization.md`) in **one batch** before P01 (in a continuous session with intact context, `preset-shape-vocabulary.md`, `image-layout-patterns.md`, and `executor-structure.md` are already loaded from Step 4.3; fresh, split, or compacted sessions load all 20; never reopen indexes or read unselected siblings):
 
 ```
 Read ${SKILL_DIR}/references/executor-base.md
@@ -178,12 +181,12 @@ Read ${SKILL_DIR}/references/visual-styles/<locked-id>.md  # preset or each visu
      ```
   3. Post one compact Design Parameter Confirmation (objective, canvas, body size, palette HEX, font plan, calibration table, and preview URL or failure/disabled note).
 - **Authoring & Cadence (Mandatory)**: hand-write `svg_output/` pages in order (structured routes start from each page's locked prototype SVG per `executor-structured.md`; flat routes follow `executor-base.md` + `semantic-svg.md`). Follow `P01–P05 → early gate (skip if ≤6 pages) → remaining pages → final gate`. Every checker call must follow a gate point or one consolidated repair pass — never run per-page or on individual fixes.
-- **Early gate (rosters ≥7 pages, after P05 before P06)**:
+- **Early gate (rosters ≥7 pages, after P05 before P06)** — If any page uses inline `data-pptx-preset` shorthands (`native-shape-authoring.md` §1), run `python3 ${SKILL_DIR}/scripts/preset_shape_svg.py expand <project_path>` first, then:
   ```bash
   python3 ${SKILL_DIR}/scripts/svg_quality_checker.py <project_path> --canonical-authoring --stage early --json
   ```
   Emit one diagnostic line `gate-signal: method=<rule or none> | page-local=<count> | not-exercised=<list>`: resolve repeated/method-level issues (or recalibrate missing roles) before P06; fix page-local bugs in one consolidated pass.
-- **Final Quality Gate (after all SVGs exist, before notes)**:
+- **Final Quality Gate (after all SVGs exist, before notes)** — Run `python3 ${SKILL_DIR}/scripts/preset_shape_svg.py expand <project_path>` first if any page uses inline `data-pptx-preset` shorthands, then:
   ```bash
   python3 ${SKILL_DIR}/scripts/svg_quality_checker.py <project_path> --canonical-authoring --stage final --json
   ```
