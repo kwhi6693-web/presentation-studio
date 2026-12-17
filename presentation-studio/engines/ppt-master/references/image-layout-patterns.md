@@ -38,16 +38,19 @@ Compact composition vocabulary for prepared images and illustrations. Use the pa
 
 ## 2. Situation Router
 
+Start from the page's visual-evidence job and combine layers through §7.1 (`Skeleton P → Job → Modifier M → Prepared A → Continuity C`); the rows below index common situations rather than an exhaustive list:
+
 | Page need | Pattern options |
 |---|---|
-| Quiet, direct evidence | `#P1-11` negative space, `#P1-12` framed figure, `#P3-04` small multiples, `#P3-03` comparison |
+| Audience must locate, inspect, or compare verifiable details inside one photo | `#P2-01` annotated evidence, `#P2-02` hotspots, `#P2-03` detail lens, `#P2-04` overview + zoom callout |
+| Quiet, direct evidence or peer comparison | `#P1-11` negative space, `#P1-12` framed figure, `#P3-04` small multiples, `#P3-03` comparison |
 | One visual should become the page canvas | `#P2-01`–`#P2-10` native overlays |
-| One source should span unusual geometry | `#M1-10` one picture, `#M1-11` addressable pictures, `#M1-12` glyph-shaped picture, `#A3-01` sharp subject over receded copy |
-| Several visuals should read as one system | `#P3-05` grid, `#P3-14` mosaic with text cell, `#P3-20` tessellation, `#P3-21` split tiling, `#P3-22` curve array, `#P3-23` depth row, `#P3-24` curved photo wall |
+| A photo's silhouette, diagonal edge, or opening should carry hierarchy instead of a plain box | `#M1-01` geometric crop, `#M1-02` custom-path crop, `#P1-08` diagonal split, `#M1-06`/`#M1-07` cutout opening, `#M1-10` multi-window reveal, `#M1-11` addressable crops, `#M1-12` glyph-shaped picture |
+| Several visuals should read as one system | `#P3-05` grid, `#P3-11` asymmetric collage, `#P3-14` mosaic with text cell, `#P3-20` tessellation, `#P3-21` split tiling, `#P3-22` curve array, `#P3-23` depth row, `#P3-24` curved photo wall |
 | A foreground needs an opening or reveal | `#M1-06` true hole, `#M1-07` cut scrim, `#M1-08` background-registered fill, `#M1-05` text subtraction |
-| Text needs contrast without discarding the visual | `#M2-01` directional scrim, `#M2-05` spotlight, `#A3-02` prepared frosted panel, `#M2-09` grid scrim |
+| Text or a focal subject needs contrast without discarding the scene | `#M2-01` directional scrim, `#M2-05` spotlight, `#M2-08` edge fade, `#A3-01` sharp subject over receded copy, `#A3-02` prepared frosted panel, `#M2-09` grid scrim |
 | A subject should cross or re-layer around native content | `#A2-02` frame breakout or `#A2-03` registered reconstruction group |
-| A screenshot or interface needs a credible physical carrier | `#A2-04` registered device or frame mockup |
+| A screenshot, print artifact, or book spread needs physical presence | `#A2-04` registered device/frame mockup, `#M3-02` repeated photo-print frames, `#M3-04` lifted panel, `#M3-05` contour echo |
 | A cover, divider, or promotional page needs image-led structure | `#P1-01`, `#P1-04`, `#P1-13`, or `#P3-15`–`#P3-19` |
 | Consecutive pages should share one visual world | `#C1-01` persistent state, `#C2-01` pan, `#C2-02` push/pull, or `#C3-01` matched framing |
 
@@ -130,15 +133,15 @@ Compact composition vocabulary for prepared images and illustrations. Use the pa
 - **#M1-07 · Scrim with true cutouts** — subtract image-reveal openings from a full-canvas scrim; lettering and complex cuts follow [`native-shape-authoring.md`](./native-shape-authoring.md) §6.
 - **#M1-08 · Background-registered shape fill** — fill a stationary shape with the page background sampled in root coordinates so it impersonates a hole while remaining an object.
 - **#M1-09 · Deliberately misregistered fragments** — separate same-source fragments and break their alignment intentionally for torn, misprint, or glitch language.
-- **#M1-10 · One image across detached shapes** — export one native picture with disjoint clip subpaths so one continuous scene spans every shape.
+- **#M1-10 · One image across detached shapes** — reveal one continuous scene across detached windows using one full-frame image beneath a foreground Boolean cutout mask (`#M1-06`/`#M1-07`) or registered single-contour crops (`#M1-11`); DrawingML image `<clipPath>` accepts one closed contour only, never disjoint subpaths on one `<image>`.
 - **#M1-11 · Same-source addressable crops** — export several independent native pictures that share an exact source coordinate system; follow [`executor-image.md`](./executor-image.md) §1.
-- **#M1-12 · Glyph-shaped picture** — fill letterforms with an image. Default to the editable native text picture fill in [`svg-effects.md`](./svg-effects.md) §6.3, which keeps the string as text; only when the page needs a true picture object — one continuous photo reading through several glyphs, or a glyph contour treated like other clipped pictures — materialize a stable short string (year, hero number, motif word) through [`native-shape-authoring.md`](./native-shape-authoring.md) §6 and clip one picture to that geometry. Rewordable copy never takes the materialized form; `#M1-05` remains the subtraction variant behind glyph-shaped holes.
+- **#M1-12 · Glyph-shaped picture** — fill letterforms with an image. Default to the editable native text picture fill in [`svg-effects.md`](./svg-effects.md) §6.3, which keeps any multi-glyph string or hollow letterform editable as native text; a single-contour clipped `<image>` works only for one solid single-contour glyph silhouette (never a multi-glyph or hollow-counter `<clipPath>`). For a non-text reveal across multiple glyphs, use `#M1-05` text-as-subtraction over an image or per-glyph `#M1-11` single-contour crops; rewordable copy never takes a materialized cutout.
 
 The following three patterns are topologically different and are not interchangeable:
 
 | ID | Sources | Exported picture topology | Visual relationship |
 |---|---|---|---|
-| One-picture compound crop (`#M1-10`) | One source | One native picture with disjoint clip subpaths | One continuous scene spans detached shapes; fragments are not independent picture objects |
+| Masked multi-window reveal (`#M1-10`) | One source | One full-frame native picture beneath a foreground cutout panel (`#M1-06`/`#M1-07`) | One continuous scene shows through detached openings without splitting the picture |
 | Addressable same-source crops (`#M1-11`) | One exact source reference | Several independently addressable native pictures | Crops share one source coordinate system and remain in exact registration; follow [`executor-image.md`](./executor-image.md) §1 |
 | Different-source split tiling (`#P3-21`) | Different sources | Several independent picture objects in interlocking cells | The parent contour unifies peers; scene continuity across cells is not implied |
 
@@ -168,7 +171,7 @@ The following three patterns are topologically different and are not interchange
 
 ## 5. Asset-Dependent Treatments
 
-**Prepared-asset gate**: every treatment below consumes its named project-local asset; it does not authorize creation during SVG realization. Embedded lettering belongs to the artwork only when deliberately fixed; authoritative or editable labels remain native SVG. If a required asset is absent, return to the active workflow's preparation owner or choose a native treatment. [`image-base.md`](./image-base.md) §2 maps these ids to preparation paths without auto-triggering them.
+**Prepared-asset gate**: every treatment below consumes its named project-local asset; it does not authorize creation during SVG realization. Embedded lettering belongs to the artwork only when deliberately fixed; authoritative or editable labels remain native SVG. For missing required assets, follow [`executor-base.md`](./executor-base.md) §2.1; native alternatives apply only to optional treatments. [`image-base.md`](./image-base.md) §1 maps these ids to preparation paths without auto-triggering them.
 
 ### 5.1 A1 · Prepared Composites and Appearance
 
@@ -225,7 +228,7 @@ If motion is enabled, [`animations.md`](./animations.md) owns its implementation
 | Prepared asset | Use `A` only when the named project-local composite, cutout, or derivative already exists |
 | Continuity | Add `C` only when adjacent pages deliberately share a persistent state, camera relationship, or matched framing |
 | Integrate | Reuse contours, baselines, gap rhythm, palette, and required registration so the layers read as one composition |
-| Stop | Omit or simplify the next layer when it repeats a job, competes with the message, requires an unavailable asset, or weakens legibility/editability |
+| Stop | Omit or simplify the next optional layer when it repeats a job, competes with the message, requires an unavailable optional asset, or weakens legibility/editability |
 
 ### 7.2 High-Yield Combinations
 
@@ -242,7 +245,7 @@ If motion is enabled, [`animations.md`](./animations.md) owns its implementation
 | A many-photo montage should read as one immersive curved wall | `#P3-24` + `#M1-02` + optional `#M2-08`; derive every cell contour from one cylindrical mapping — curved top/bottom edges on shared row arcs, straight slanted sides, even gutters — keep each bitmap upright inside its precomputed clip with no shear/skew transform, and fade or omit the central columns when the native title should own the calm center |
 | A photo surface should read as folded or louvered | `#M1-11` + `#M2-03`; cut one source into equal-width registered strips and alternate a subtly darker and lighter wash per strip so the seams read as folds, keeping each strip an addressable picture |
 | Mixed evidence tiles should read as one bento field | `#P3-12` + `#P3-14` + `#P2-05`; pack rounded cells sharing one corner radius and gap rhythm, mix image cells with native KPI/text cells, and let one oversized cell anchor the hierarchy |
-| One continuous scene should span detached shapes | `#M1-10` + optional `#M3-05`; combine `#P1-08` for a triangular image-and-copy split, and keep one-picture topology |
+| One continuous scene should span detached shapes | `#M1-10` (one full-frame image behind a Boolean cutout mask) or `#M1-11` (registered single-contour crops) + optional `#M3-05`; never disjoint `<clipPath>` subpaths on one `<image>` |
 | Same-source windows must remain independent | `#M1-11`; add `#C2-01` or `#C2-02` only when consecutive pages use the relationship |
 | A prepared subject should re-layer over its source | `#A2-03`; keep the base and cutout registered, and insert a native middle layer only when it has a distinct job |
 | A busy visual needs one focal region | `#M2-05`, or prepared `#A3-01` / `#A3-03` when a native contrast treatment is insufficient |
