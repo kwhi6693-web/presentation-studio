@@ -147,7 +147,9 @@ merging a stale validation result.
 Immediately before merge, the workflow repeats live policy evaluation and local
 source-scope, provenance, and repository-health checks. It then performs an
 expected-SHA squash merge through the GitHub API, verifies the merged state and merge
-commit, and deletes only the merged automation branch. It never auto-approves.
+commit, and deletes only the merged automation branch. The deletion readback polls for
+up to about 25 seconds because GitHub can briefly keep serving a deleted ref; a branch
+that is still there afterwards, or any other lookup error, blocks. It never auto-approves.
 
 ## Dependabot updates
 
