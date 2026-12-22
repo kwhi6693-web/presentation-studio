@@ -5,9 +5,9 @@
     "entry": "SKILL.md",
     "license_file": "LICENSE",
     "license": "MIT",
-    "commit": "54e7cf09fe9ce31d82360ab84c9e54a20865c460",
+    "commit": "d643acb3e500deafd46ad53f05a6b540fc96c725",
     "role": "native editable PPTX renderer and editor",
-    "release_tag": "v7.4.0"
+    "release_tag": "v8.0.0"
   },
   "guizang": {
     "source_name": "guizang-ppt-skill",
