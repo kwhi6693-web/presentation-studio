@@ -119,11 +119,17 @@ Place an empty group in `svg_output/` at the intended paint order.
 
 ## Slide composition (`svg_slide.py`)
 
-Compose flat editable SVG slides from a project-local Python script (`<project>/scripts/build_slides.py`) with one bespoke function per slide (`slide_01_*()` … `slide_N_*()`). Run [`python3 scripts/svg_slide.py describe`](../svg_slide.py) for the compact API card.
+Compose flat editable SVG slides from project-local Python scripts under `<project>/scripts/` (`build_slides.py` as CLI entry; single file for `≤5` slides, or `deck_common.py` + one per-slide module `slide_01.py`…`slide_NN.py` for `≥6` slides) with one bespoke function per slide (`slide_01_*()` … `slide_N_*()`). Run [`python3 scripts/svg_slide.py describe`](../svg_slide.py) for the compact API card.
 
 - `Grid` and `Rect` compute 12-column layouts, weighted splits, insets, and grids without hand-computed XML coordinates.
-- `Slide` manages root `<svg>`, background fills, `bg_photo`, directional 7-stop translucent `scrim` (default `max_opacity=0.80`), gradients, shadows, inline `diagram` (`diagram_fragment_svg.py` with automatic `<defs>` lifting), `formula` (direct OMML compilation), and inline stubs for `chart`, `table`, `mermaid`, and `component`.
-- `Group` (`with s.group("id") as g:`) computes `data-pptx-bounds` automatically, wraps `\n`-separated prose via `text_measure.py` (`g.text`), performs continuous focal-point crops and shaped clips (`g.photo`), emits expanded native Office presets (`g.preset`) and Booleans (`g.boolean`), places synced icons (`g.icon`), and offers opt-in `g.picture_text`.
+- `Slide` manages root `<svg>`, solid/gradient/pattern `background(fill)` fills (`p:bg`), `bg_photo`, directional 7-stop translucent `scrim` (default `max_opacity=0.80`), gradients, shadows, `picture_fill(image, fit=...)`, `preset_layout(...)`, inline `diagram` (`diagram_fragment_svg.py` with automatic `<defs>` lifting), `formula` (direct OMML compilation, optional `href=`), and inline stubs for `chart`, `table`, `mermaid`, and `component(..., params=...)` (native objects accept optional `href=`).
+- `s.chart()`, `s.table()`, `s.diagram()`, and `s.mermaid()` inherit the slide font (default `Arial, Microsoft YaHei`) unless the spec sets `theme.font_family`. Charts and tables also inherit solid `#RRGGBB` backgrounds (or explicit `theme.bg`) and supply contrasting text, grid/border, and a matching surface on dark canvases. Explicit theme values take precedence. The original spec stays unchanged.
+- `Group` (`with s.group("id", alt=...) as g:`) computes `data-pptx-bounds` automatically, wraps `\n`-separated prose via `text_measure.py` (`g.text` with optional `preserve_space=True`, `stroke_opacity`, `fill_opacity`), performs continuous focal-point crops and shaped clips (`g.photo`), supports bindable primitive IDs (`g.rect/circle/ellipse(..., id=...)`), emits expanded native Office presets (`g.preset` / `g.connector` with unified `dash`/`cap`/`join`/`miterlimit`/`marker_*`/`name`), Booleans (`g.boolean(..., piece_fills=, exclude_cutters=)`), icons (`g.icon`, longest-side aspect-preserving unless both `w` and `h` are set), `g.plot_area(...)` for bespoke SVG-only charts, and `g.picture_text(..., w=...)`.
+- `s.group(id, role="footer")` marks a structural group for exclusion from automatic animation. `with g.subgroup(id, rotate=0, pivot=None, href=None, alt=None) as part:` creates an editable group in page coordinates that shares the root group's bounds and playback, supporting shared pivot rotation, independent child links, and accessibility descriptions.
+- `s.measure_text` and `g.text` measure each span with its own `font` or `font-family`, support signed scalar `dx`, independent span `stroke`/`stroke_width`/`stroke_opacity`/`fill_opacity`, and accept slide gradients or `s.picture_fill(...)` references on `fill` (inline formulas require a visible solid color). Gradient/pattern paint tuples `(url_ref, alpha)` set independent channel opacity.
+- `g.line`/`g.rule` accept `cap`, `g.polygon` accepts `join`/`miterlimit`, and `g.path` accepts `cap`/`join`/`miterlimit`/`rotate`.
+- Size a backplate with `s.measure_text(...)`, or pass `container=Rect(x, y, w, h)` to `g.text(...)` to enforce all four edges before drawing. Both calls reject unbreakable tokens whose unpadded width exceeds the line by more than `max(1px, 5% of width)`.
+- `g.text` defaults to `valign="top"` at `y`. Use `valign="middle"` (alias `"center"`) to center visible ink or `"bottom"` to align the full frame. Both use `box_h` starting at `y`, falling back to the container's vertical span. The returned bottom includes descent.
 - `s.save(...)` publishes each page atomically and records its SHA-256 digest in `validation/svg_slide_hashes.json` under the project directory write lock; subsequent reruns refuse to overwrite an SVG modified outside `svg_slide.py` unless `force=True` is passed.
 
 ## Procedural vector drafting (`svg_draft.py`)
@@ -1183,6 +1189,10 @@ For diagnostic runs, `--quick-generate` takes `svg_output/` as its authored
 page source, resolves project-local resources and infers one consistent
 canvas without requiring a lock. Flat exports in either mode retain declared
 theme roles and infer missing colors, fonts and sizes from the finished pages.
+Oversized numeric displays with common units are excluded from flat title
+and body samples. Content pages supply body fonts ahead of cover subtitles.
+Automatic secondary text moves toward primary ink until it reaches 4.5:1
+against both surfaces or reaches the primary ink. Explicit colors stay fixed.
 Installing a Brand or Style workspace keeps this inference active.
 It infers one all-page PPTX
 structure mode from the authored SVGs: no structure metadata creates clean flat
@@ -1579,9 +1589,14 @@ object to stdout regardless of `--json`. It includes `stage`, `status`, `ok`,
 `report_path`, `files_checked`, `blocking_count`, `mechanical_auto_count`,
 `mechanical_fix_cmd` (null if unavailable), non-blocking `typography`
 distribution telemetry (`total_visible_chars`, `p10_pt`, `p50_pt`, `p90_pt`,
-`pct_below_11pt`, `pct_below_12pt`, `smallest_slides`, `densest_slides`), and
+`pct_below_11pt`, `pct_below_12pt`, `smallest_slides`, `densest_slides`, `by_category`), and
 aggregate `carriers` (maps omit zero counts). `blocking` lists `file`, `rule`,
 `message`, `fix_hint` and `count` per distinct error (`[]` on success).
+
+`by_category` reports visible character share (`pct_chars`) and median point
+size (`p50_pt`) for nonempty categories. Table runs count as `table` first.
+Footer and page-number markers or footer, source and footnote IDs identify
+`footer_source`. All remaining text, including headings, counts as `body`.
 
 `warning_summary` groups introduced warnings by `rule` and `repair_kind`.
 Each group reports `count` (including repeats), `sample` (first message) and
@@ -1618,19 +1633,65 @@ intersection depth. Use `layout_decision` for placement or reflow and
 `semantic_decision` for content, provenance and native metadata review.
 Only `mechanical_auto` points to automatic cleanup.
 
-Two advisory `layout_decision` warnings use PowerPoint font sizes and
-`communication.consumption_mode` in `spec_lock.md`. Neither changes exit status
-or blocks export. Without an explicit mode, portrait documents such as A4 and
-long images use the reading thresholds. Other canvases default to `balanced`.
+`text_container_overflow` warns when the first line's anchor and baseline
+identify an earlier filled rectangle in the same group and any line extends
+past an edge by more than `max(2px, 0.25 × font size)`. It uses unpadded
+advances and positioned line ascents and descents. Backgrounds, header bars,
+thin strips, ambiguous overlaps, rotated or clipped/masked content, native
+chart/table internals, slots and Morph staging are excluded. The report gives
+the inferred host `[x, y, width, height]`, available and required space, and
+per-edge excess in SVG pixels. Resize the plate, move the text or reflow it.
 
-| Reading mode | `readability_small_text_ratio` per page | `native_table_small_font` per marked table |
-|---|---|---|
-| `presentation` | More than 25% of visible characters below 10 pt | Any visible run below 10 pt |
-| `balanced` | More than 45% below 10 pt | Below 9 pt |
-| `text` (also accepts `handout`) | More than 45% below 8 pt | Below 7.5 pt |
+`dangling_accent_bar` reports a vertical accent extending at least 32 px
+and 22% of its height below adjacent content. `top_heavy_box_content`
+compares visible top and bottom padding in simple text panels. Both are
+advisory and estimate the ink bottom at 0.10 em below the baseline.
+Use `g.text(..., valign="middle", container=box)` for a label or measure the
+stack with `s.measure_text(...)` before sizing the plate or accent.
 
-The page ratio and median weight each run by visible character count. Intentional
-dense reading layouts can keep their smaller type.
+`crowded_sibling_panels` reports the tightest gap and both panel IDs once per
+slide. On a 1280 × 720 canvas, one gap up to 8 px or two distinct gaps below
+12 px trigger the advisory. Thresholds scale with the canvas. Gaps of 1 px or
+less count as joined edges. Panels must overlap by at least 40% of the shorter
+edge on the other axis. The check measures independent visible rectangles
+and native chart/table frames. It skips nested details, counts shared seams
+once and ignores gaps between anonymous marks in a single group with alt text.
+Review outer spacing before reducing type or padding. In `quick-verify`,
+`text_container_overflow` has first priority, followed by
+`crowded_sibling_panels`, `near_axis_slanted_line`, and `rule_crosses_text`.
+All four warnings allow export.
+
+`near_axis_slanted_line` warns once per slide when a standalone non-marker
+`<line>` (outside charts, tables, diagrams, icons, presets, and connectors) is
+nearly vertical (`0.5–10 px` horizontal drift over `>= 24 px` height, slope
+`<= 0.25`, scaled to canvas) or nearly horizontal (`0.5–10 px` vertical drift
+over `>= 120 px` width, slope `<= 0.12`). `rule_crosses_text` warns once per
+slide when an opaque non-decoration horizontal divider rule (`80 px` to `< 95%`
+canvas width, effective opacity `>= 0.6`) penetrates a visible text line box
+beyond asymmetric edge tolerances (`4%` of `font-size` from the top edge and
+`15%` from the bottom edge, catching top-edge cuts without false-positiving
+underlines).
+
+Readability `layout_decision` checks use PowerPoint font sizes and
+`communication.consumption_mode` in `spec_lock.md`. Without an explicit mode,
+portrait documents such as A4 and long images use the `text` thresholds; other
+canvases default to `balanced`. Two body-only rules exclude footers/source
+strips, chart internals, decoration roles, and native tables (skipped when
+`template_mode` is active or a slide has fewer than 40 visible body
+characters): `readability_body_too_small` is a **blocking error** (waived only
+when an explicit locked `spec_lock.md` body anchor sits below the floor), while
+`readability_body_small_text` emits a non-blocking warning when the blocking
+rule did not fire. Whole-page `readability_small_text_ratio` and per-table
+`native_table_small_font` remain non-blocking warnings.
+
+| Reading mode | `readability_body_too_small` (blocking error) | `readability_body_small_text` (warning) | `readability_small_text_ratio` (whole page) | `native_table_small_font` (per table) |
+|---|---|---|---|---|
+| `presentation` | Body median `< 15 pt` or `>= 50%` `< 15 pt` | Body median `< 18 pt` or `> 25%` `< 16.5 pt` | `> 25%` below `12 pt` | Below `12 pt` |
+| `balanced` | Body median `< 12 pt` or `>= 50%` `< 12 pt` | Body median `< 13.5 pt` or `> 30%` `< 12.75 pt` | `> 40%` below `11 pt` | Below `10.5 pt` |
+| `text` (`handout`) | Body median `< 10.5 pt` or `>= 50%` `< 10.5 pt` | Body median `< 12 pt` or `> 35%` `< 11.25 pt` | `> 45%` below `9 pt` | Below `9 pt` |
+
+All ratios and medians weight each run by visible character count. Only `text`
+/ `handout` layouts allow dense reference waivers.
 
 `--fix-mechanical` opts into in-place inherited style cleanup on the selected
 SVGs before the normal checks and fingerprinting. It reports changed and
