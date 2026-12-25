@@ -130,6 +130,38 @@ class QuickVerifyTests(unittest.TestCase):
         self.assertEqual(published.read_bytes(), verified)
         return published
 
+    def test_native_effects_by_page_survive_skip_expand_and_no_preview(self) -> None:
+        from PIL import Image
+
+        from svg_slide import Slide
+
+        images = self.project / "images"
+        images.mkdir()
+        Image.new("RGB", (320, 240), "#284654").save(images / "view.png")
+        cover = Slide(project_path=self.project, role="cover")
+        group = cover.group("show")
+        group.text(140, 30, 1000, "Regional sales", warp="textArchUp", box_h=120, size=34)
+        group.photo(80, 200, 480, 360, "view.png", effects={"camera": "perspectiveLeft", "reflection": .25})
+        group.photo(720, 200, 480, 360, "view.png", effects={"camera": "perspectiveRight", "bevel": 2})
+        cover.save(self.slide, force=True)
+        detail = Slide(project_path=self.project)
+        detail.group("detail").photo(80, 80, 720, 540, "view.png", effects={
+            "reflection": {"start_alpha": .35}, "soft_edge": 2, "inner_shadow": 5, "bevel": 0,
+        })
+        detail.save(self.slide.with_name("02_detail.svg"))
+        result = self._json("--skip-expand", "--skip-preview", "--no-notes", "--no-animations")
+        effects = result["unpreviewed_effects"]
+        self.assertEqual(effects["pages"], {
+            "camera": [1], "reflection": [1, 2], "bevel": [1], "soft_edge": [2], "warp": [1],
+        })
+        self.assertIn("LibreOffice", effects["note"])
+        self.assertIn("PowerPoint", effects["note"])
+        with zipfile.ZipFile(self.draft) as archive:
+            first = archive.read("ppt/slides/slide1.xml")
+            for tag in (b"<a:camera", b"<a:reflection", b"<a:bevelT", b"<a:prstTxWarp"):
+                self.assertIn(tag, first)
+            self.assertIn(b"<a:softEdge", archive.read("ppt/slides/slide2.xml"))
+
     def test_real_check_notes_motion_and_publish_without_libreoffice(self) -> None:
         for name in ("draft.pdf", "draft.odp", "contact_sheet.png"):
             (self.preview / name).write_bytes(b"stale")
@@ -387,15 +419,25 @@ class QuickVerifyTests(unittest.TestCase):
         stderr = "progress\n" * 500 + "Error: deliberate failure" if failed else ""
         return subprocess.CompletedProcess(argv, int(failed), json.dumps(data), stderr)
 
+    def test_conflicting_text_modes_fail_before_verification(self) -> None:
+        err = io.StringIO()
+        with redirect_stderr(err), patch("subprocess.run") as child, self.assertRaises(SystemExit) as error:
+            project_manager.main(["quick-verify", str(self.project), "--reflow-text", "--no-merge"])
+        self.assertEqual(error.exception.code, 2)
+        self.assertIn("--no-merge", err.getvalue())
+        self.assertIn("--reflow-text", err.getvalue())
+        child.assert_not_called()
+
     def test_order_forwarding_and_preview_delivery(self) -> None:
         self.failure = None
         self.slide.write_text(
             '<svg><g data-pptx-visual-spec="1" data-pptx-boolean="x" data-pptx-component="x"/>'
+            '<image data-pptx-camera="perspectiveLeft"/>'
             '<g data-pptx-mermaid="1" data-pptx-preset="x" data-pptx-component="y"/></svg>', encoding="utf-8",
         )
         with patch.object(pptx_preview, "_find_soffice", return_value="soffice"), \
                 patch("subprocess.run", side_effect=self._simulate) as child:
-            result = self._json("-a", "auto", "--transition", "push", "--reflow-text", "--no-merge",
+            result = self._json("-a", "auto", "--transition", "push", "--reflow-text",
                                 "--image-sizing", "display", "--native-charts-and-tables")
         calls = [call.args[0] for call in child.call_args_list]
         self.assertEqual([Path(c[1]).stem for c in calls], _EXPANDERS + list(_STEPS.values())[1:])
@@ -408,7 +450,7 @@ class QuickVerifyTests(unittest.TestCase):
         self.assertEqual(calls[6][2:], [project])
         self.assertEqual(calls[7][2:], ["validate", project])
         self.assertEqual(calls[8][2:], [project, "--quick-generate", "--draft", "--native-charts-and-tables",
-                                        "--reflow-text", "--no-merge", "-a", "auto", "-t", "push",
+                                        "--reflow-text", "-a", "auto", "-t", "push",
                                         "--image-sizing", "display"])
         self.assertEqual(calls[9][2:], [str(self.draft), "--odp", "--json"])
         self.assertEqual(calls[10][2:], [str(self.draft), "--receipt-out", str(self.receipt), "--json",
@@ -419,6 +461,7 @@ class QuickVerifyTests(unittest.TestCase):
         self.assertEqual(result["postflight"]["warning_categories"],
                          ["quality_introduced_warnings", "generic_only_font_stacks"])
         self.assertEqual(result["contact_sheet"], str(self.preview / "contact_sheet.png"))
+        self.assertEqual(result["unpreviewed_effects"]["pages"], {"camera": [1]})
         self.assertEqual(result["delivery"], {"status": "passed-with-advisories", "blockers": 0, "warnings": 1})
 
     def test_each_hard_failure_stops_the_sequence_and_bounds_errors(self) -> None:
@@ -502,7 +545,8 @@ class QuickVerifyTests(unittest.TestCase):
         second = self.slide.with_name("02_extra.svg")
         second.write_text(
             '<svg><g data-pptx-component-source="badge" data-pptx-preset-expanded="rect"/>'
-            '<text>data-pptx-boolean="union"</text></svg>', encoding="utf-8",
+            '<!-- <image data-pptx-reflection=".2"/> --><image data-pptx-inner-shadow="1"/>'
+            '<text>data-pptx-boolean="union" data-pptx-camera</text></svg>', encoding="utf-8",
         )
         read_bytes = Path.read_bytes
         with patch.object(Path, "read_bytes", autospec=True, side_effect=read_bytes) as read, \
@@ -511,6 +555,7 @@ class QuickVerifyTests(unittest.TestCase):
         reads = [call.args[0] for call in read.call_args_list if call.args[0].suffix == ".svg"]
         self.assertEqual(reads, [self.slide, second])
         self.assertEqual(result["expanded"], [])
+        self.assertNotIn("unpreviewed_effects", result)
         self.assertEqual(child.call_count, 3)
         draft_args = child.call_args_list[1].args[0]
         self.assertEqual(draft_args[3:], ["--quick-generate", "--draft", "--no-notes", "--no-animations"])
@@ -557,6 +602,81 @@ class QuickVerifyTests(unittest.TestCase):
         for value in ("6.0px", "overview", "conclusion"):
             self.assertIn(value, finding["sample"])
 
+    def test_image_over_text_keeps_the_label_and_file_ahead_of_spacing(self) -> None:
+        from project_management.quick_verify import _compact_warnings
+
+        items = [
+            {"rule": "crowded_sibling_panels", "count": 3},
+            {"rule": "image_over_text", "count": 1, "files": ["02.svg"],
+             "sample": "Foreground image 'shed' may cover '03' (16.6px). Move the label."},
+            {"rule": "text_container_overflow", "count": 2},
+        ]
+        warnings = _compact_warnings({"warning_summary": items}, {})
+        self.assertEqual([w["rule"] for w in warnings], [
+            "text_container_overflow", "image_over_text", "crowded_sibling_panels",
+        ])
+        self.assertEqual(warnings[1]["files"], ["02.svg"])
+        self.assertEqual(warnings[1]["sample"], "Foreground image 'shed' may cover '03' (16.6px)")
+
+    def test_crop_distortion_stays_visible_before_file_size_suggestions(self) -> None:
+        from project_management.quick_verify import _compact_warnings
+
+        items = [{"rule": "image_downsize", "count": 24},
+                 {"rule": "image_stretch", "count": 1, "files": ["03.svg"]}]
+        finding = _compact_warnings({"warning_summary": items}, {})[0]
+        self.assertEqual((finding["rule"], finding["files"]), ("image_stretch", ["03.svg"]))
+
+    def test_spacing_and_alignment_survive_frequent_advisories(self) -> None:
+        from project_management.quick_verify import _compact_warnings
+
+        other = [{"rule": f"other_{i}", "count": 10} for i in range(5)]
+        rules = [
+            "misaligned_accent_bar", "crowded_text_blocks", "dangling_accent_bar",
+            "top_heavy_box_content", "table_column_alignment",
+        ]
+        local = [{"rule": rule, "count": 1, "sample": "Gap 2.5px. Inspect."} for rule in rules]
+        rows = _compact_warnings({"warning_summary": other + local}, {})
+        self.assertEqual([row["rule"] for row in rows], rules)
+        self.assertEqual(rows[1]["sample"], "Gap 2.5px")
+
+    def test_rendered_wraps_surface_with_pages_in_bounded_receipts(self) -> None:
+        from project_management.quick_verify import _delivery, _json_receipt
+
+        self.preview.mkdir(parents=True, exist_ok=True)
+        self.receipt.touch()
+        rows = [{"code": "pdf_figure_wrap", "page": 3, "samples": ["95%", "42 人次"]}]
+        rows += [{"code": "pdf_cjk_orphan_wrap", "page": i, "samples": ["末" * 60]}
+                 for i in range(5, 12)]
+        rows.append({"code": "pdf_outlined_arch", "page": 8})
+        result = {"status": "passed-with-advisories", "blocking_count": 0,
+                  "warning_count": len(rows), "issues": rows}
+        summary = {}
+        with patch("project_management.quick_verify._run", return_value=result):
+            _delivery(self.draft, [], summary)
+        wraps = summary["delivery"]["wraps"]
+        self.assertEqual(len(wraps), 3)
+        self.assertEqual(wraps[0], {"page": 3, "sample": "95% / 42 人次", "rule": "pdf_figure_wrap"})
+        self.assertLessEqual(len(wraps[1]["sample"]), 48)
+        self.assertTrue(summary["truncated"])
+        summary["draft_pptx"] = "a" * 2100
+        receipt = _json_receipt(summary)
+        self.assertLess(len(receipt.encode("utf-8")) + 1, 2400)
+        self.assertEqual(json.loads(receipt)["delivery"]["wraps"], wraps[:1])
+
+    def test_long_native_effect_lists_preserve_the_note_and_publish_command(self) -> None:
+        from project_management.quick_verify import _json_receipt
+
+        pages = {"camera": list(range(1, 1001)), "warp": [9]}
+        summary = {"unpreviewed_effects": {"pages": pages, "note": "PowerPoint"}, "publish_command": "publish"}
+        receipt = _json_receipt(summary)
+        self.assertLess(len(receipt.encode("utf-8")) + 1, 2400)
+        compact = json.loads(receipt)
+        self.assertEqual(compact["publish_command"], "publish")
+        self.assertEqual(compact["unpreviewed_effects"], {
+            "pages": {"camera": [1, 2, 3, 4, 997, 998, 999, 1000], "warp": [9]},
+            "note": "PowerPoint", "truncated": True,
+        })
+
     def test_priority_and_byte_budget_with_many_warning_rules(self) -> None:
         from project_management.quick_verify import _compact_warnings, _json_receipt
 
@@ -578,7 +698,9 @@ class QuickVerifyTests(unittest.TestCase):
         checker = {"warning_summary": warnings, "warnings": 61}
         receipt = _json_receipt({"checker": checker, "draft_pptx": "a" * 460})
         self.assertLess(len(receipt.encode("utf-8")) + 1, 2400)
-        compact = json.loads(receipt)["checker"]
+        compact_root = json.loads(receipt)
+        self.assertTrue(compact_root["truncated"])
+        compact = compact_root["checker"]
         self.assertEqual(compact["warnings"], 61)
         self.assertEqual(compact["warning_summary"][0], overflow)
         second = compact["warning_summary"][1]
@@ -722,6 +844,7 @@ class QuickVerifyTests(unittest.TestCase):
         self.assertEqual(checker["errors"], 1)
         # Page counts are exclusive. The failed page still contributes a warning summary.
         self.assertEqual(checker["warnings"], 0)
+        self.assertEqual(checker["warning_diagnostics"], 1)
         typo = checker["typography"]
         self.assertEqual(checker["p50_pt"], typo["p50_pt"])
         self.assertLess(typo["p50_pt"], 10.0)
@@ -748,4 +871,122 @@ class QuickVerifyTests(unittest.TestCase):
         self.assertEqual(warning["rule"], "readability_body_small_text")
         self.assertEqual(warning["files"], [self.slide.name])
         self.assertIn("median 12.75 pt (balanced, target 13.5 pt)", warning["sample"])
+        self.assertEqual(result["checker"]["warning_diagnostics"], 1)
+        self.assertNotIn("truncated", result)
         self.assertTrue(self.draft.is_file())
+
+    def test_truncate_text_avoids_mid_number_slicing(self) -> None:
+        from project_management.quick_verify import _compact_warnings_detail, _truncate_text
+
+        trimmed = _truncate_text("01.svg text exceeds rect bottom by 15.04px", 38)
+        self.assertLessEqual(len(trimmed), 38)
+        self.assertTrue(trimmed.endswith("…"))
+        self.assertNotIn("15.", trimmed)
+
+        long_msg = "01_" + "a" * 90 + ".svg [stats-card] text exceeds rect bottom by 15.04px"
+        compact, truncated = _compact_warnings_detail(
+            {},
+            {"diagnostics": [{"rule": "text_container_overflow", "severity": "warning", "page": "01.svg", "message": long_msg}]},
+        )
+        self.assertTrue(truncated)
+        self.assertTrue(compact[0]["sample"].endswith("…"))
+        self.assertNotIn("15.", compact[0]["sample"])
+
+    def test_shortening_warning_at_sentence_or_dash_sets_truncated(self) -> None:
+        from project_management.quick_verify import _compact_warnings_detail
+
+        for rule, separator in (("chamfered_top_rect_band", ". "), ("text_container_overflow", " — ")):
+            with self.subTest(rule=rule):
+                warning = {"rule": rule, "sample": "Conflict" + separator + "Move the bar."}
+                compact, truncated = _compact_warnings_detail({"warning_summary": [warning]}, {})
+                self.assertEqual(compact[0]["sample"], "Conflict")
+                self.assertTrue(truncated)
+
+    def test_real_template_warning_keeps_the_visual_only_exception_and_priority(self) -> None:
+        from project_management.quick_verify import _compact_warnings_detail
+
+        (self.project / "template_install.json").write_text(json.dumps({
+            "schema_version": 1, "active_roster": {"kind": "layout", "files": ["templates/cover.svg"]},
+        }), encoding="utf-8")
+        result = self._json("--skip-preview", "--no-notes", "--no-animations")
+        warning = next(w for w in result["checker"]["warning_summary"] if w["rule"] == "pptx_structure")
+        self.assertIn("visual-only", warning["sample"])
+        self.assertIn("structured layout", warning["sample"])
+        self.assertLessEqual(len(warning["sample"]), 140)
+        other = [{"rule": rule, "count": 8} for rule in (
+            "text_container_overflow", "image_over_text", "image_stretch", "crowded_text_blocks", "map_callout",
+        )]
+        rows, truncated = _compact_warnings_detail({"warning_summary": other + [warning]}, {})
+        self.assertEqual(rows[0], warning)
+        self.assertTrue(truncated)
+
+    def test_checker_summary_uses_file_counts_and_propagates_pre_budget_truncation(self) -> None:
+        from project_management.quick_verify import _check
+
+        (self.project / "validation").mkdir(exist_ok=True)
+        long_sample = "01_" + "a" * 90 + ".svg [stats-card] text exceeds rect bottom by 15.04px"
+        report = {
+            "summary": {
+                "passed": 8, "total": 8, "errors": 0, "warnings": 1,
+                "file_errors": 0, "file_warnings": 0, "project_warnings": 1,
+            },
+            "carrier_receipt": {"totals": {}},
+            "typography": {"p50_pt": 18.0},
+            "diagnostics": [{"rule": "deck_table_overuse", "severity": "warning", "page": None, "message": long_sample}],
+        }
+        (self.project / "validation/svg_quality_report.json").write_text(json.dumps(report), encoding="utf-8")
+        receipt = {
+            "status": "passed",
+            "warning_summary": [{"rule": "deck_table_overuse", "count": 1, "files": [], "sample": long_sample}],
+        }
+        summary: dict = {}
+        with patch("project_management.quick_verify._run", return_value=receipt):
+            _check(self.project, summary, ())
+        self.assertEqual(summary["checker"]["warnings"], 0)
+        self.assertEqual(summary["checker"]["warning_diagnostics"], 1)
+        self.assertTrue(summary.get("truncated"))
+        self.assertTrue(summary["checker"]["warning_summary"][0]["sample"].endswith("…"))
+
+    def test_delivery_error_surfaces_pdf_missing_text_tokens(self) -> None:
+        from project_management.quick_verify import _delivery
+
+        receipt = {
+            "status": "failed",
+            "blocking_count": 1,
+            "warning_count": 0,
+            "issues": [{
+                "severity": "error",
+                "code": "pdf_missing_text",
+                "page": 14,
+                "message": "PDF page 14 lacks extractable slide text.",
+                "missing": ["Ⅶ-47", "序号 346"],
+            }],
+        }
+        summary: dict = {}
+        with patch("project_management.quick_verify._run", return_value=receipt):
+            with self.assertRaises(RuntimeError) as ctx:
+                _delivery(self.draft, [], summary)
+        self.assertIn("[pdf_missing_text]", str(ctx.exception))
+        self.assertIn("Ⅶ-47", str(ctx.exception))
+        self.assertIn("序号 346", str(ctx.exception))
+        self.assertNotIn("truncated", summary)
+
+    def test_delivery_truncation_reaches_json_for_tokens_and_error_count(self) -> None:
+        self.failure = None
+        for missing, count in ((["1" * 240], 1), (list("abcde"), 1), (["abc"], 4)):
+            with self.subTest(count=count, missing=missing):
+                def simulate(argv, **kwargs):
+                    if Path(argv[1]).stem != "pptx_delivery_check":
+                        return self._simulate(argv, **kwargs)
+                    issue = {"severity": "error", "code": "pdf_missing_text", "message": "Absent", "missing": missing}
+                    receipt = {"status": "failed", "blocking_count": count, "warning_count": 0,
+                               "issues": [issue] * count}
+                    return subprocess.CompletedProcess(argv, 1, json.dumps(receipt), "")
+
+                with patch("subprocess.run", side_effect=simulate):
+                    result = self._json("--skip-preview", expected=1)
+                self.assertEqual(result["failed_step"], "delivery")
+                self.assertEqual(result["error"].count("[pdf_missing_text]"), min(count, 3))
+                self.assertTrue(result["truncated"])
+                if len(missing[0]) > 220:
+                    self.assertTrue(result["error"].endswith("…"))

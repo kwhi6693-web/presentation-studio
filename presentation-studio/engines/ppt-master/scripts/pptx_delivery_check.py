@@ -61,11 +61,15 @@ from pptx_animations import (  # noqa: E402
     read_slide_animation_sequence,
     validate_pptx_animation_package,
 )
+from pptx_to_svg.color_resolver import ColorPalette  # noqa: E402
 from pptx_to_svg.ooxml_loader import (  # noqa: E402
     OoxmlPackage,
+    SlideRef,
     parse_ooxml_boolean,
 )
 from pptx_transitions import (  # noqa: E402
+    is_instant_cut_transition,
+    is_valid_extension_transition_xml,
     read_slide_transition_xml,
     validate_slide_transition_xml,
 )
@@ -144,6 +148,8 @@ def _empty_report(path: Path) -> dict[str, object]:
                 "timed_advance_slide_count": 0,
                 "carrier_slides": [],
                 "visual_effect_slides": [],
+                "extension_effect_slides": [],
+                "instant_cut_slides": [],
                 "timed_advance_slides": [],
                 "effects": {},
             },
@@ -437,15 +443,36 @@ def _animation_advisories(motion: dict, slide_count: int, advisories: list[dict[
         ))
 
 
+def _slide_palette(
+    package: OoxmlPackage,
+    slide: SlideRef,
+    cache: dict[str | None, ColorPalette | None],
+) -> ColorPalette | None:
+    master_key = slide.master.path if slide.master is not None else None
+    if master_key not in cache:
+        try:
+            theme = package.resolve_theme(slide.master) if slide.master is not None else None
+            cache[master_key] = ColorPalette(slide.master, theme, strict=False)
+        except (ValueError, LookupError, RuntimeError, ET.ParseError):
+            cache[master_key] = None
+    palette = cache[master_key]
+    if palette is None:
+        return None
+    return palette.with_clr_map_override(slide.part, fallback_part=slide.layout)
+
+
 def _slide_summary(
     path: Path,
     errors: list[dict[str, object]],
     pdf_slides: list[ET.Element] | None = None,
+    pdf_palettes: list[ColorPalette | None] | None = None,
 ) -> tuple[int, list[dict[str, object]], dict, dict]:
     hidden: list[dict[str, object]] = []
     typography = {}
     transition_carriers: list[int] = []
     visual_transitions: list[int] = []
+    extension_transitions: list[int] = []
+    instant_cut_transitions: list[int] = []
     timed_advances: list[int] = []
     transition_effects: Counter[str] = Counter()
     timing_slides: list[int] = []
@@ -489,10 +516,13 @@ def _slide_summary(
             loaded_count = package.slide_count
             inspected_count = 0
             slide_count = roster_count
+            master_palettes: dict[str | None, ColorPalette | None] = {}
             for slide in package.iter_slides():
                 inspected_count += 1
                 if pdf_slides is not None:
                     pdf_slides.append(slide.part.xml)
+                if pdf_palettes is not None:
+                    pdf_palettes.append(_slide_palette(package, slide, master_palettes))
                 try:
                     visible = parse_ooxml_boolean(
                         slide.part.xml.attrib.get("show"),
@@ -556,8 +586,14 @@ def _slide_summary(
                             or "timing-only"
                         )
                         transition_effects[effect] += 1
-                    if transition.effect is not None:
+                    if transition.effect is not None or transition.fallback_effect is not None:
                         visual_transitions.append(slide.index)
+                        if (not transition_problems and transition.carrier == "alternate-content"
+                                and is_valid_extension_transition_xml(slide_xml)):
+                            extension_transitions.append(slide.index)
+                        if (not transition_problems and transition.effect == "cut"
+                                and is_instant_cut_transition(slide.part.xml)):
+                            instant_cut_transitions.append(slide.index)
                     if transition.advance_after_ms is not None:
                         timed_advances.append(slide.index)
 
@@ -640,6 +676,8 @@ def _slide_summary(
             "timed_advance_slide_count": len(timed_advances),
             "carrier_slides": transition_carriers,
             "visual_effect_slides": visual_transitions,
+            "extension_effect_slides": extension_transitions,
+            "instant_cut_slides": instant_cut_transitions,
             "timed_advance_slides": timed_advances,
             "effects": dict(sorted(transition_effects.items())),
         },
@@ -1054,14 +1092,17 @@ def audit_pptx_delivery(
             )
 
     pdf_slides = [] if pdf is not None else None
-    slide_count, hidden_slides, motion, typography = _slide_summary(pptx_path, errors, pdf_slides)
+    pdf_palettes: list[ColorPalette | None] | None = [] if pdf is not None else None
+    slide_count, hidden_slides, motion, typography = _slide_summary(
+        pptx_path, errors, pdf_slides, pdf_palettes,
+    )
     report["typography"] = typography
     _animation_advisories(motion, slide_count, advisories)
     if odp is not None:
         report["odp"] = check_odp(Path(odp).expanduser(), slide_count, motion, errors, advisories)
     if pdf is not None and pdf_slides is not None:
         if len(pdf_slides) == slide_count:
-            check_pdf(Path(pdf).expanduser(), pdf_slides, errors, advisories)
+            check_pdf(Path(pdf).expanduser(), pdf_slides, errors, advisories, palettes=pdf_palettes)
         else:
             errors.append(_issue("pdf_slide_inventory_failed", "Cannot align PDF pages with unresolved slides."))
     slides = report["slides"]
