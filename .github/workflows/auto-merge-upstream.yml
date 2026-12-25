@@ -585,14 +585,27 @@ jobs:
             }
             echo "::notice::Automation branch was already deleted after merge."
           fi
-          if gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/${ENCODED_BRANCH}" > /dev/null 2> "$RUNNER_TEMP/ref-readback.err"; then
+          # GitHub can briefly keep serving a deleted ref.  Poll for a bounded time, but
+          # still fail closed when the ref never disappears or the lookup is ambiguous.
+          branch_gone=false
+          for attempt in 1 2 3 4 5 6; do
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/${ENCODED_BRANCH}" > /dev/null 2> "$RUNNER_TEMP/ref-readback.err"; then
+              if ((attempt < 6)); then
+                sleep 5
+              fi
+              continue
+            fi
+            grep -q "HTTP 404" "$RUNNER_TEMP/ref-readback.err" || {
+              echo "Automation branch deletion readback was ambiguous." > "$RUNNER_TEMP/blocker.txt"
+              exit 1
+            }
+            branch_gone=true
+            break
+          done
+          if [[ "$branch_gone" != "true" ]]; then
             echo "Automation branch still exists after deletion." > "$RUNNER_TEMP/blocker.txt"
             exit 1
           fi
-          grep -q "HTTP 404" "$RUNNER_TEMP/ref-readback.err" || {
-            echo "Automation branch deletion readback was ambiguous." > "$RUNNER_TEMP/blocker.txt"
-            exit 1
-          }
       - name: Add or update fail-closed manual-review evidence
         if: failure() && steps.candidate.outputs.eligible == 'true' && steps.app-token.outputs.token != ''
         shell: bash
