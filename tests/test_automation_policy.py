@@ -135,6 +135,27 @@ class TrustedPullRequestPolicyTests(unittest.TestCase):
         self.assertEqual(decision.action, "block")
         self.assertIn("verify", decision.reason)
 
+    def test_duplicate_verify_run_still_running_is_transient_not_manual_review(self) -> None:
+        # PR #58: the push-triggered verify was still queued when the pull_request
+        # verify finished, so "success,queued" was turned into a permanent manual-review.
+        for pending in ("queued", "in_progress"):
+            with self.subTest(pending=pending):
+                decision = self.evaluate(
+                    trusted_snapshot(check_runs=(("verify", "success"), ("verify", pending)))
+                )
+
+                self.assertEqual(decision.action, "block")
+                self.assertTrue(is_transient_blocker(decision))
+
+    def test_duplicate_verify_with_a_failure_and_a_pending_run_is_not_transient(self) -> None:
+        decision = self.evaluate(
+            trusted_snapshot(check_runs=(("verify", "failure"), ("verify", "queued")))
+        )
+
+        self.assertEqual(decision.action, "block")
+        self.assertIn("verify", decision.reason)
+        self.assertFalse(is_transient_blocker(decision))
+
     def test_stale_workflow_run_is_ignored_when_live_head_has_advanced(self) -> None:
         decision = evaluate_live_pull_request(
             trusted_snapshot(head_sha="b" * 40),
