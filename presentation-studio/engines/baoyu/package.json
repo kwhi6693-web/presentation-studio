@@ -28,10 +28,12 @@
   },
   "overrides": {
     "@xmldom/xmldom": "0.8.13",
+    "htmlparser2": "^11.0.0",
     "image-size": "^2.1.0"
   },
   "pnpm": {
     "overrides": {
+      "htmlparser2": "^11.0.0",
       "image-size": "^2.1.0"
     }
   }
