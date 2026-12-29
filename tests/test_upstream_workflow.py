@@ -1,6 +1,11 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import subprocess
+import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -283,6 +288,60 @@ class UpstreamWorkflowContractTests(unittest.TestCase):
         job_env = workflow[workflow.index("    env:") : workflow.index("    steps:")]
         self.assertNotIn("READ_TOKEN", job_env)
         self.assertNotIn("python scripts/automation_policy.py evaluate-pr", workflow)
+
+    @unittest.skipIf(os.name == "nt" or shutil.which("bash") is None, "requires a POSIX bash")
+    def test_auto_merge_branch_deletion_readback_tolerates_only_propagation_delay(self) -> None:
+        workflow = AUTO_MERGE_WORKFLOW.read_text(encoding="utf-8")
+        start = workflow.index('echo "::notice::Automation branch was already deleted after merge."')
+        start = workflow.index("          fi\n", start) + len("          fi\n")
+        end = workflow.index("      - name: Add or update fail-closed manual-review evidence", start)
+        readback = textwrap.dedent(workflow[start:end])
+        # Stub responses: "ok" means the ref is still served, anything else is stderr text.
+        stubs = textwrap.dedent(
+            """
+            set -euo pipefail
+            sleep() { :; }
+            gh() {
+              local count response
+              count=$(( $(cat "$RUNNER_TEMP/calls" 2> /dev/null || echo 0) + 1 ))
+              echo "$count" > "$RUNNER_TEMP/calls"
+              response="$(sed -n "${count}p" "$RUNNER_TEMP/responses")"
+              [[ -n "$response" ]] || response="$(tail -n 1 "$RUNNER_TEMP/responses")"
+              [[ "$response" == "ok" ]] && return 0
+              echo "gh: $response" >&2
+              return 1
+            }
+            """
+        )
+        cases = (
+            ("already gone", ["Not Found (HTTP 404)"], 0, None),
+            ("stale read, then gone", ["ok", "ok", "Not Found (HTTP 404)"], 0, None),
+            ("never gone", ["ok"], 1, "still exists after deletion"),
+            ("ambiguous error", ["Server Error (HTTP 502)"], 1, "readback was ambiguous"),
+            ("stale read, then ambiguous", ["ok", "Server Error (HTTP 502)"], 1, "readback was ambiguous"),
+        )
+        for name, responses, expected_status, expected_blocker in cases:
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / "responses").write_text("\n".join(responses) + "\n", encoding="utf-8")
+                result = subprocess.run(
+                    ["bash", "--noprofile", "--norc", "-c", stubs + readback],
+                    env={
+                        **os.environ,
+                        "RUNNER_TEMP": str(root),
+                        "GITHUB_REPOSITORY": "owner/repo",
+                        "ENCODED_BRANCH": "automation%2Fsync-example",
+                    },
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                self.assertEqual(expected_status, result.returncode, result.stderr)
+                blocker = root / "blocker.txt"
+                if expected_blocker is None:
+                    self.assertFalse(blocker.exists())
+                else:
+                    self.assertIn(expected_blocker, blocker.read_text(encoding="utf-8"))
 
     def test_auto_release_requires_successful_main_validation_and_rebuilds_clean_assets(self) -> None:
         workflow = AUTO_RELEASE_WORKFLOW.read_text(encoding="utf-8")

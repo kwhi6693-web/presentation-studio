@@ -371,6 +371,12 @@ def evaluate_trusted_pull_request(
     if path_blocker:
         return PolicyDecision("block", path_blocker, **common)
     check = _required_check_conclusion(pr.check_runs, required_check)
+    if check is not None and check != "success":
+        conclusions = set(check.split(","))
+        if conclusions <= {"success", *PENDING_CHECK_STATES} and conclusions - {"success"}:
+            # A duplicate required run (push + pull_request) is still finishing. Every
+            # finished run is green, so re-poll instead of applying manual-review.
+            return PolicyDecision("block", CHECKS_STILL_RUNNING, **common)
     if check != "success":
         return PolicyDecision(
             "block", f"required check {required_check} is not SUCCESS (actual: {check})", **common
@@ -404,6 +410,11 @@ def evaluate_trusted_pull_request(
         if failed:
             return PolicyDecision("block", f"PR has a failed check run: {failed[0]}", **common)
         return PolicyDecision("block", CHECKS_STILL_RUNNING, **common)
+    elif state == "blocked" and _has_pending_check_runs_without_failure(pr.check_runs):
+        # The push and pull_request "Validate package" runs finish at different times.
+        # GitHub reports "blocked" until the slower one's checks finish, so re-poll
+        # instead of applying manual-review. It is still never merged while "blocked".
+        return PolicyDecision("block", CHECKS_STILL_RUNNING, **common)
     elif state not in {"clean", "has_hooks"}:
         return PolicyDecision(
             "block", f"PR mergeable state is not clean (actual: {pr.mergeable_state})", **common
@@ -425,6 +436,15 @@ def _only_external_statuses_pending(check_runs: Sequence[tuple[str, str]]) -> bo
 
     return bool(check_runs) and all(
         conclusion.lower() in {"success", "neutral", "skipped"} for _, conclusion in check_runs
+    )
+
+
+def _has_pending_check_runs_without_failure(check_runs: Sequence[tuple[str, str]]) -> bool:
+    """True when some check run is still pending and none has finished unsuccessfully."""
+
+    conclusions = [conclusion.lower() for _, conclusion in check_runs]
+    return any(c in PENDING_CHECK_STATES for c in conclusions) and all(
+        c in {"success", "neutral", "skipped", *PENDING_CHECK_STATES} for c in conclusions
     )
 
 
