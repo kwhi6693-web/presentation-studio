@@ -131,7 +131,9 @@ Two states are not treated as blockers, because GitHub resolves them on its own:
   (for example a Vercel preview that is pending or failed), when every Actions check
   run on the head is green. A failed Actions check run still blocks.
 - Mergeability that GitHub is still computing, or Actions check runs that are still
-  running. The policy re-polls for up to about three minutes; if the state has not
+  running. This includes `mergeable_state: blocked` while some check run is still
+  pending and none has failed, which happens when the `pull_request` validation
+  finishes before the `push` validation of the same head. The policy re-polls for up to about three minutes; if the state has not
   settled, it exits without labeling and the next validation re-evaluates.
 
 When the sync workflow pushes a new upstream version to an existing pull request, it

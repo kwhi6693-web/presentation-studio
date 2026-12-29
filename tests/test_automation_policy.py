@@ -204,6 +204,39 @@ class TrustedPullRequestPolicyTests(unittest.TestCase):
         self.assertEqual(decision.action, "block")
         self.assertTrue(is_transient_blocker(decision))
 
+    def test_blocked_while_a_check_run_is_still_running_is_transient(self) -> None:
+        # PR #70: the pull_request "verify" finished and triggered the merge while the
+        # push run's checks were still running. GitHub reported "blocked" until they
+        # finished, and the policy turned that into a permanent manual-review label.
+        for pending in ("queued", "in_progress"):
+            with self.subTest(pending=pending):
+                decision = self.evaluate(
+                    trusted_snapshot(
+                        mergeable_state="blocked",
+                        check_runs=(
+                            ("verify", "success"),
+                            ("checks (windows-latest, Python 3.12)", pending),
+                        ),
+                    )
+                )
+
+                self.assertEqual(decision.action, "block")
+                self.assertTrue(is_transient_blocker(decision))
+
+    def test_blocked_with_every_check_run_finished_still_blocks(self) -> None:
+        for check_runs in (
+            (("verify", "success"),),
+            (("verify", "success"), ("checks (ubuntu-latest, Python 3.10)", "failure")),
+            (("verify", "success"), ("checks (ubuntu-latest, Python 3.10)", "failure"), ("agent-xplat", "in_progress")),
+        ):
+            with self.subTest(check_runs=check_runs):
+                decision = self.evaluate(
+                    trusted_snapshot(mergeable_state="blocked", check_runs=check_runs)
+                )
+
+                self.assertEqual(decision.action, "block")
+                self.assertFalse(is_transient_blocker(decision))
+
     def test_unknown_mergeability_is_transient_not_manual_review(self) -> None:
         decision = self.evaluate(trusted_snapshot(mergeable=None, mergeable_state="unknown"))
 
@@ -718,6 +751,17 @@ class EvaluatePrPollingTests(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(decision["action"], "ignore")
         self.assertEqual(len(calls), 3)
+
+    def test_blocked_while_checks_run_is_repolled_until_it_settles(self) -> None:
+        running = trusted_snapshot(
+            mergeable_state="blocked",
+            check_runs=(("verify", "success"), ("agent-xplat static portability report", "in_progress")),
+        )
+        status, decision, calls = self.run_cli([running, trusted_snapshot()])
+
+        self.assertEqual(status, 0)
+        self.assertEqual(decision["action"], "merge")
+        self.assertEqual(len(calls), 2)
 
     def test_real_blocker_is_reported_immediately(self) -> None:
         status, decision, calls = self.run_cli([trusted_snapshot(mergeable=False, mergeable_state="dirty")])
