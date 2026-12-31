@@ -28,10 +28,13 @@ import sys
 import tempfile
 import time
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 from pathlib import Path
 from types import ModuleType
 from xml.etree import ElementTree as ET
+
+from PIL import Image
 
 _SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(_SCRIPTS_DIR) not in sys.path:
@@ -196,11 +199,42 @@ def _cleanup_work(work: Path) -> None:
             time.sleep(0.1)
 
 
+def _encode_ppm(ppm: Path, dpi: int) -> None:
+    """Keep Poppler's RGB samples and resolution, using fast lossless PNG compression."""
+    try:
+        with Image.open(ppm, formats=["PPM"]) as image:
+            # Poppler truncates PNG resolution to whole pixels per metre.
+            resolution = int(dpi / 0.0254) * 0.0254
+            image.save(ppm.with_suffix(".png"), compress_level=1, dpi=(resolution, resolution))
+    finally:
+        ppm.unlink(missing_ok=True)
+
+
 def _render_pngs(pdf: Path, dpi: int, engine: ModuleType | None) -> list[Path]:
     """Rasterize in a fresh directory so previous runs cannot add stale pages."""
     pdftoppm = shutil.which("pdftoppm")
     if pdftoppm:
-        _run([pdftoppm, "-png", "-r", str(dpi), str(pdf), str(pdf.parent / "slide")])
+        command = [pdftoppm, "-r", str(dpi)]
+        if engine is None:
+            # Poppler can enumerate the pages itself when PyMuPDF is unavailable.
+            _run([*command, str(pdf), str(pdf.parent / "slide")])
+            for ppm in pdf.parent.glob("slide-*.ppm"):
+                _encode_ppm(ppm, dpi)
+        else:
+            with engine.open(str(pdf)) as doc:
+                pages = len(doc)
+
+            def render_page(index: int) -> None:
+                stem = pdf.parent / f"slide-{index:02d}"
+                _run([*command, "-f", str(index), "-l", str(index), "-singlefile", str(pdf), str(stem)])
+                ppm = stem.with_suffix(".ppm")
+                if not ppm.is_file():
+                    raise RuntimeError(f"pdftoppm produced no image for page {index} of {pages}. Check the PDF.")
+                _encode_ppm(ppm, dpi)
+
+            # Bound temporary storage to two pages, even for long presentations.
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                list(pool.map(render_page, range(1, pages + 1)))
     elif engine is not None:
         with engine.open(str(pdf)) as doc:
             for i, page in enumerate(doc, 1):
@@ -379,11 +413,13 @@ def _preview(args: argparse.Namespace, engine: ModuleType | None) -> dict:
     out = resolve_output(args.out_dir or default_out)
     pdf = resolve_output(args.pdf or out / f"{pptx.stem}.pdf")
     png_dir = resolve_output(args.png_dir or out / "png")
-    sheet = resolve_output(args.contact_sheet or out / "contact_sheet.png")
+    sheet = None if args.no_contact_sheet else resolve_output(args.contact_sheet or out / "contact_sheet.png")
     odp = out / f"{pptx.stem}.odp" if args.odp is True else args.odp
     if odp is not None:
         odp = resolve_output(odp)
-    targets = [pdf, sheet]
+    targets = [pdf]
+    if sheet is not None:
+        targets.append(sheet)
     if odp is not None:
         targets.append(odp)
     if any(path.is_dir() for path in targets) or png_dir.is_file():
@@ -412,7 +448,8 @@ def _preview(args: argparse.Namespace, engine: ModuleType | None) -> dict:
             raise ValueError("Choose output paths distinct from the numbered PNG files.")
         if png_dir == out / "png":
             _prune_stale_pngs(png_dir, {*pngs, *targets}, draft=draft and out == pptx.parent)
-        build_contact_sheet(images, sheet, title="Presentation preview")
+        if sheet is not None:
+            build_contact_sheet(images, sheet, title="Presentation preview")
         png_dir.mkdir(parents=True, exist_ok=True)
         for source, destination in zip(images, pngs):
             shutil.move(source, destination)
@@ -426,7 +463,7 @@ def _preview(args: argparse.Namespace, engine: ModuleType | None) -> dict:
     summary = {
         "pptx": str(pptx), "pdf": str(pdf), "pdf_toc_entries": toc_entries,
         "png_dir": str(png_dir), "png_count": len(pngs), "pngs": [str(path) for path in pngs],
-        "contact_sheet": str(sheet),
+        "contact_sheet": str(sheet) if sheet is not None else None,
     }
     if odp is not None:
         summary["odp"] = str(odp)
@@ -450,10 +487,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--pdf", type=Path, nargs="?", metavar="PATH", help="PDF path (default: <out-dir>/<stem>.pdf).",
     )
     parser.add_argument("--png-dir", type=Path, help="Slide PNG directory (default: <out-dir>/png).")
-    parser.add_argument(
+    sheets = parser.add_mutually_exclusive_group()
+    sheets.add_argument(
         "--contact-sheet", type=Path, nargs="?", metavar="PATH",
         help="Sheet path (default: <out-dir>/contact_sheet.png).",
     )
+    sheets.add_argument("--no-contact-sheet", action="store_true", help="Leave sheet assembly to the caller.")
     parser.add_argument(
         "--odp", type=Path, nargs="?", const=True, metavar="PATH",
         help="Also export an ODP for delivery checks (default: <out-dir>/<stem>.odp).",
@@ -488,7 +527,8 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print(f"PDF ({summary['pdf_toc_entries']} bookmarks): {summary['pdf']}")
         print(f"PNGs ({summary['png_count']}): {summary['png_dir']}")
-        print(f"Contact sheet: {summary['contact_sheet']}")
+        if summary["contact_sheet"]:
+            print(f"Contact sheet: {summary['contact_sheet']}")
         if "chartex_slides" in summary:
             print(f"Slides {summary['chartex_slides']}: {summary['chartex_preview_note']}")
         if "odp" in summary:

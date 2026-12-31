@@ -136,8 +136,10 @@ Place an empty group in `svg_output/` at the intended paint order.
 In both Generate modes, flat decks default to
 [hand-written native SVG](../../references/executor-base.md) in `svg_output/`.
 The optional Python helper `svg_slide.py` writes the same
-editable format. Run [`python3 scripts/svg_slide.py describe`](../svg_slide.py)
-for its API and keep any page-specific scripts in `<project>/scripts/`.
+editable format for triggered pages (recalled studies, shaped photos, scripted
+connectors). Run [`python3 scripts/svg_slide.py describe`](../svg_slide.py) (or
+`describe text`, `describe photo`, `describe study`) for its API and keep any
+page-specific scripts in `<project>/scripts/`.
 
 - `Grid` and `Rect` compute 12-column layouts, weighted splits, insets, grids, and canvas-edge bleeds (`rect.bleed(grid.page, ("top", "right", "bottom"))` / `s.canvas`) without hand-computed XML coordinates or painted surfaces.
 - `Slide` manages root `<svg>`, solid/gradient/pattern `background(fill)` fills (`p:bg`), `bg_photo`, directional 7-stop translucent `scrim` (default `max_opacity=0.80`), gradients, shadows, `picture_fill(image, fit=...)`, `preset_layout(...)`, inline `diagram` (`diagram_fragment_svg.py` with automatic `<defs>` lifting), `formula` (direct OMML compilation, optional `href=`), and inline stubs for `chart`, `table`, `mermaid`, and `component(..., params=...)` (native objects accept optional `href=`).
@@ -1508,8 +1510,11 @@ Behavior:
     Rerun `--draft` if the recorded `svg_fingerprint` has changed.
   - Publication requires a matching `pptx_sha256` in `validation/preview/delivery_receipt.json`,
     status `passed` or `passed-with-advisories`, and zero blockers. It promotes the
-    verified PPTX bytes and records the final `output.path` and `backup_path` in
-    `validation/<stem>.report.json`. The report retains the original paths and
+    verified PPTX bytes, records the final `output.path` and `backup_path` in
+    `validation/<stem>.report.json`, and then cleans up the consumed staging files
+    (`draft.pptx`, `draft.pdf`, `draft.odp`, `draft.report.json`, `draft_meta.json`,
+    `png/`, `chartex_svg/`) while retaining `contact_sheet.png` and
+    `delivery_receipt.json`. The report retains the original paths and
     digests in `draft_source`. Timestamp collisions advance to the next free second.
     Pass `--also-pdf` only for a requested PDF with a matching `pdf_sha256` in the receipt.
   - Passing `--native-charts-and-tables` on a deck whose SVGs declare zero native chart/table markers is a safe no-op after preflight: export succeeds cleanly and omits the `_native_charts_tables` filename tag.
@@ -1637,7 +1642,7 @@ Checker and exporter behavior behind [`pptx-structure-interface.md`](../../refer
 
 **Placeholder identity**: export writes the semantic type on both the Layout and Slide carrier (except `obj`, already the OOXML default). Date, footer, and slide-number placeholders enable the matching Layout `p:hf` flags; a date placeholder also gets a `datetimeFigureOut` field in the Layout while the Slide keeps its authored date text. An omitted `p:ph@idx` has effective value `0`, so an omitted-index title reserves `0`; every other indexed placeholder on that Layout uses a unique OOXML UInt32 index. An imported title with an explicit index keeps that exact index.
 
-**Text carriers**: a multiline text placeholder stays one native text frame under default export and `--reflow-text`; `--no-merge` cannot supply several line shapes as one placeholder. A whitespace-only marked carrier materializes one invisible U+200B run so it still becomes a native text shape. On a materialized mirror, an imported text carrier may keep the source shape's positive `data-pptx-frame="x y width height"`; that frame owns the Slide carrier `a:xfrm` and the converter reconstructs text-body insets from the visible anchor/baseline instead of shrinking to glyph bounds, while `data-pptx-bounds` remains the reusable Layout default.
+**Text carriers** — Standard and fidelity Slide text inherits the Layout’s `data-pptx-bounds` unless rotated, reflected or explicitly framed. A positive `data-pptx-frame="x y width height"` owns the Slide `a:xfrm`, including on imported mirror carriers. Insets preserve the SVG anchor and baseline. Default export and `--reflow-text` keep multiline placeholders in one frame. Multiple `--no-merge` line shapes cannot share a placeholder. Whitespace-only carriers retain one invisible U+200B run.
 
 **Visibility attributes**: `data-pptx-show-master-shapes` writes the Layout's `p:sldLayout@showMasterSp` and must repeat the same value on every SVG sharing that Layout key; `data-pptx-show-inherited-shapes` writes this Slide's `p:sld@showMasterSp`. Both accept only exact lowercase `true` / `false`; omission means `true`.
 
@@ -1937,7 +1942,9 @@ Footer and page-number markers or footer, source and footnote IDs identify
 
 `warning_summary` groups introduced warnings by `rule` and `repair_kind`.
 Each group reports `count` (including repeats), `sample` (first message) and
-`files` (unique SVG basenames, `project/filename` under `--all`). Counts sum to
+`files` (unique SVG basenames, `project/filename` under `--all`);
+`backdrop_contrast` groups also carry `advisory: true` and `page_count` while
+aggregating shared backdrop and foreground style advisories. Counts sum to
 `warning_count`. Project-level warnings add no files (`files: []` for
 project-only groups).
 
