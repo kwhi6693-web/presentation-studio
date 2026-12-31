@@ -277,8 +277,10 @@ Each item is written once in its filename's format, whatever the backend returns
 
 ## `slice_images.py`
 
-Slice a contact sheet with `--grid RxC`, optionally naming the outputs with
-`--names` or `--prefix` and choosing their directory with `--output`.
+Slice a contact sheet with `--grid ROWSxCOLS` (rows first, columns second —
+e.g. `2x3` = 2 rows × 3 columns, matching manifest `slice_grid`), optionally
+naming the outputs with `--names` or `--prefix` and choosing their directory
+with `--output`.
 All outputs are checked before any slice is written. An output that resolves to
 the source sheet or shares its file identity (including a hard link) is rejected;
 choose different names, a prefix, or an output directory. Output symlinks,
@@ -297,7 +299,9 @@ ignored, interior grid dividers that cross content snap within ±25% of one cell
 span into the nearest ≥2 px transparent (`alpha < 20`) gutter (row-first with
 column-first fallback, leaving clean sheets untouched), and `--strict-alpha`
 with `--trim` checks only for content reaching a cell edge without sampling hidden border RGB
-or emitting chroma-key rerun advice. Under `--trim`, the final crop box is the
+or emitting chroma-key rerun advice (on non-square grids where the transposed
+orientation passes isolation cleanly, the error suggests the transposed
+`--grid` value without writing partial output). Under `--trim`, the final crop box is the
 union of the `alpha ≥ 20` content box and the bounding box of `alpha ≥ 6` after
 a zero-padded 3×3 morphological opening, retaining 3×3-supported faint glows or
 shadows (with original RGBA pixels preserved inside the crop) while discarding
@@ -611,7 +615,7 @@ The full role-level reference (intent → query translation, on-slide attributio
 | `--filename` | — | Output filename matching the resource list, supplied per item in batches |
 | `-o / --output` | `.` | Output directory; manifest defaults to `<output>/image_sources.json` |
 | `--slide`, `--purpose`, `--orientation` | `""`, `""`, `any` | Recorded slide id; `background` / `hero` / `side` / `accent`; `landscape` / `portrait` / `square` |
-| `--min-width / --min-height` | `1200 / 800` | Downloaded-pixel floors; `--from-url` honors explicit lower overrides |
+| `--min-width / --min-height` | `1200 / 800` landscape or any, `800 / 1200` portrait, `900 / 900` square | Downloaded-pixel floors; `--from-url` honors explicit lower overrides |
 | `--provider` | chain | Pin one provider |
 | `--strict-no-attribution` | off | Exclude credit-required and unverified sources |
 | `--require-terms` | — | Repeatable identity gate; comma separates groups, `A|B` aliases |
@@ -651,7 +655,7 @@ Verify the original, subject and image-specific terms on the source page. The CL
 
 With `--batch`, supply one exact, case-sensitive `--filename`. Missing rows, duplicate names (including case variants) and shared query/provenance paths fail before download. Output defaults to the query file's directory. The source record retains the row's identity terms and query context. After validating the file and committing provenance, the tool atomically marks that row `Sourced`, records its tier and clears stale review results and errors. Other rows and provider pins stay intact. A query write failure returns nonzero and reports the saved image. Omit `--batch` for standalone use.
 
-Direct downloads check EXIF-oriented dimensions against `1200×800` or `320×240` with `--archival`. Explicit CLI or row minima replace each axis independently, with the larger of two explicit values prevailing. Provenance records `archival: true` when requested and saves archival or custom minima. Batch reruns recheck these records and legacy direct URLs with explicit row minima without applying the 480,000-pixel provider floor. Unreadable or undersized files still fail. Provider originals always retain the floor.
+Direct downloads use EXIF-oriented sizes and the defaults above (`320×240` with `--archival`). The larger explicit CLI or row minimum wins per axis. Provenance saves custom minima and `archival: true` when selected. Batch reruns honor these records and legacy direct URL row minima. Unreadable and undersized files fail. The 480,000-pixel floor always applies to provider originals.
 
 ### Reviewed selections
 
@@ -710,7 +714,10 @@ Each successful download appends or replaces one entry keyed on `filename`; the 
 
 ### Failure handling
 
-Extends [`image-base.md`](../../references/image-base.md) §3. No candidates from any provider or stage → `Needs-Manual` (suggest a more precise query or another provider; rerun without `--strict-no-attribution` only when the page may carry credit). No acceptable image on the current page with `has_more_candidates` → fetch `next_candidate_page` without changing the query or downloading. A page past `candidate_total` → pool exhausted, add a variant or move to the manual boundary. Some previews fail while another qualifies → keep the set. Every preview fails, or a provider/network failure remains → `Failed`, retried by a later batch. A promoted original fails its download/readability/dimension gate → stay `Needs-Selection` and select another or change the query. A best-only download 403/404 → the dispatcher falls to the next ranked candidate. A keyed provider without a key → skipped. CLI exit: a prepared `Needs-Selection` set returns `0`; `Failed` or `Needs-Manual` returns `1`.
+Extends [`image-base.md`](../../references/image-base.md) §3. No candidates from any provider or stage → `Needs-Manual` (suggest a more precise query or another provider; rerun without `--strict-no-attribution` only when the page may carry credit). No acceptable image on the current page with `has_more_candidates` → fetch `next_candidate_page` without changing the query or downloading. A page past `candidate_total` → pool exhausted, add a variant or move to the manual boundary. Some previews fail while another qualifies → keep the set. Every preview fails, or a provider/network failure remains (including HTTP 429
+and MediaWiki HTTP 200 API errors such as `cirrussearch-too-busy-error`,
+`ratelimited`, or `maxlag`, which stop further variants on the throttled
+provider while keeping other providers active) → `Failed`, retried by a later batch. A promoted original fails its download/readability/dimension gate → stay `Needs-Selection` and select another or change the query. A best-only download 403/404 → the dispatcher falls to the next ranked candidate. A keyed provider without a key → skipped. CLI exit: a prepared `Needs-Selection` set returns `0`; `Failed` or `Needs-Manual` returns `1`.
 
 ---
 
